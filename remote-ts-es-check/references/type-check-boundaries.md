@@ -4,10 +4,19 @@
 
 ## TypeScript / Vue Type Checking
 
-**核心限制**：skill 默认只跑 `npx eslint --format stylish`，**不跑 `vue-tsc --noEmit`**。原因：
-1. `vue-tsc --noEmit` 依赖完整 tsconfig + 跨文件类型图，不能限制到单个文件
-2. 全项目跑 = 全项目扫描 → 违反 "changed hunks only" 范围约束
-3. cashier 这类 monorepo 跑一次 30-60s+ → 不能在每次小改动时跑
+**核心限制**：`vue-tsc --noEmit` 依赖完整 tsconfig + 跨文件类型图，不能用无 `-p` 的全项目命令；但可以用**临时 tsconfig 限定入口文件**：
+
+```jsonc
+// <项目根>/.tsconfig.check.tmp.json
+{ "extends": "./tsconfig.json", "include": [], "files": ["<file1>", "<file2>"] }
+```
+
+```bash
+npx vue-tsc --noEmit --pretty false -p .tsconfig.check.tmp.json 2>&1 | grep -E "^(<file1>|<file2>)"
+rm -f .tsconfig.check.tmp.json
+```
+
+目标文件集合 = 用户指定文件，或 git 工作区改动文件（`git diff --name-only HEAD -- '*.vue' '*.ts' '*.tsx'` + `git ls-files --others --exclude-standard`）。依赖文件会被带入检查，但其诊断只丢弃。禁止无 `-p` 全项目跑。
 
 **为什么这意味着 ESLint 抓不到以下错误**：
 | 错误码 | 含义 | ESLint 默认能抓吗 |
@@ -25,15 +34,15 @@
 **升级检测能力的 3 种方法**（用户选其一）：
 1. **项目级 `pnpm type-check` 脚本** + husky pre-commit 钩子：`vue-tsc --noEmit` 跑全项目。CI 必卡、本地可选。
 2. **ESLint type-aware 配置**：在 `eslint.config.js` 加 `@typescript-eslint/no-unsafe-member-access: error` 和 `parserOptions.project: ["./tsconfig.json"]`。lint 时间从 5s 变 30s+，但能在 ESLint 阶段抓类型错。
-3. **本次临时跑 vue-tsc**（用户明确要求时）：`npx vue-tsc --noEmit 2>&1 | grep <task-file-pattern>`，必须标注全项目范围；只修任务编辑清单内的问题。
+3. **本次定向跑 vue-tsc（默认必跑）**：临时 tsconfig 限定目标文件，`npx vue-tsc --noEmit --pretty false -p .tsconfig.check.tmp.json`，只保留目标文件诊断；跑完删除临时文件。
 
-**默认走法**：方法 3。当用户提出"类型错误"或"字段不存在"等嫌疑问题时：
+**默认走法**：方法 3（临时 tsconfig 限定目标文件，必跑）。当用户提出"类型错误"或"字段不存在"等嫌疑问题时：
 1. 主动 grep `\|\|` 兜底、类型断言、`as any` 等可疑模式
 2. Read 相关 `type.ts` / `*.d.ts` 对比实际类型契约
-3. 跑 `npx vue-tsc --noEmit | grep`，把过滤后清单交用户决策
+3. 按目标文件集合跑 `vue-tsc --noEmit --pretty false -p <临时 tsconfig>`
 4. 按 changed-hunk 范围约束修复，不扩大
 
-只有用户明确要求全量类型验证时才运行项目级类型检查（命令形如 `npx vue-tsc --noEmit`），并必须标注其范围是全项目；仍只修复任务编辑清单内的问题，不处理其他文件。
+禁止无 `-p` 的全项目 `vue-tsc --noEmit`。
 
 ## Type-aware 缺失场景的兜底
 
